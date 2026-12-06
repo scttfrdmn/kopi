@@ -1,5 +1,7 @@
 package dev.burst.kopi;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -21,8 +23,10 @@ public class PartialException extends KopiException {
         super(String.format(
                 "burst map partially failed: %d succeeded, %d failed",
                 succeeded, failed));
-        this.results = List.copyOf(results);
-        this.errors = List.copyOf(errors);
+        // List.copyOf rejects nulls, and both lists always contain them
+        // (null results where items failed, null errors where they succeeded).
+        this.results = Collections.unmodifiableList(new ArrayList<>(results));
+        this.errors = Collections.unmodifiableList(new ArrayList<>(errors));
         this.failed = failed;
         this.succeeded = succeeded;
     }
