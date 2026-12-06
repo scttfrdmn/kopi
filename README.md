@@ -7,7 +7,7 @@ Cloud bursting for Java and Scala — distributed parallel map via AWS ECS/Farga
 ## Modules
 
 - **kopi-java** — core Java 17 library
-- **kopi-scala** — thin Scala 3 wrapper with `Future`-based API
+- **kopi-scala** — thin Scala 3 wrapper with `Future`-based API (`KopiScala`)
 
 ## Install
 
@@ -68,8 +68,11 @@ public class MyApp {
 
 ## Quick Start — Scala
 
+The Scala API is the object `dev.burst.kopi.KopiScala`. Import it as `Kopi`
+to keep call sites short:
+
 ```scala
-import dev.burst.kopi.{Kopi, MapOptions}
+import dev.burst.kopi.{KopiScala as Kopi, MapOptions}
 import scala.concurrent.{Await, ExecutionContext}
 import scala.concurrent.duration.*
 
@@ -91,6 +94,12 @@ given ExecutionContext = ExecutionContext.global
   val results = Await.result(future, 5.minutes)
   println(s"Got ${results.size} results")
 ```
+
+In kopi 0.2.0 the Scala object was named `Kopi`. It compiled to
+`dev/burst/kopi/Kopi.class`, the same class file as the Java `Kopi` class, so
+whichever jar came first on the classpath hid the other. Code written against
+0.2.0 needs only the import above. The Java `Kopi` class, including
+`Kopi.mapTolerant`, can be used from the same Scala project.
 
 ## Options
 
