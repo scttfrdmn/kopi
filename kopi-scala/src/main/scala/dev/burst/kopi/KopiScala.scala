@@ -97,7 +97,7 @@ object Kopi:
       for item <- items do
         itemNodes.add(mapper.valueToTree[com.fasterxml.jackson.databind.JsonNode](item))
       val results = dev.burst.kopi.session.Session.runSession(
-        cfg, itemNodes, fnName, resultClass, opts)
+        cfg, itemNodes, fnName, resultClass, opts, dev.burst.kopi.session.SessionLanguage.SCALA)
       results.asScala.toSeq
     }.transform {
       case Success(v)  => Success(v)
