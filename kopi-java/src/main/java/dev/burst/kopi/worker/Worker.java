@@ -22,6 +22,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Worker-side implementation of the burst protocol.
@@ -58,6 +59,43 @@ public final class Worker {
             System.err.println("kopi worker error: " + e.getMessage());
             return 1;
         }
+    }
+
+    /**
+     * Calls the task's function on each item. A thrown exception fails only
+     * that item; its error is recorded at the item's position.
+     */
+    static ResultPayload runItems(TaskPayload task) {
+        int n = task.getItems().size();
+        List<JsonNode> results = new ArrayList<>(n);
+        List<String> errors = new ArrayList<>(n);
+
+        for (int i = 0; i < n; i++) {
+            JsonNode item = task.getItems().get(i);
+            try {
+                JsonNode result = FunctionRegistry.call(task.getFunction(), item, MAPPER);
+                results.add(result);
+                errors.add(null);
+            } catch (Exception e) {
+                LOG.warn("item {} failed: {}", i, e.getMessage());
+                results.add(NullNode.getInstance());
+                errors.add(itemError(e));
+            }
+        }
+        return new ResultPayload(results, errors);
+    }
+
+    /**
+     * The error recorded for an item whose function threw {@code e}: its
+     * message, or its class name when the message is null or blank. The client
+     * treats a null error as success, so it must never be null here.
+     */
+    static String itemError(Throwable e) {
+        String msg = e.getMessage();
+        if (msg == null || msg.isBlank()) {
+            return e.getClass().getName() + " (no message)";
+        }
+        return msg;
     }
 
     private static void workerMain() throws Exception {
@@ -100,27 +138,10 @@ public final class Worker {
             throw new Exception("deserializing task: " + e.getMessage(), e);
         }
 
-        int n = task.getItems().size();
-        List<JsonNode> results = new ArrayList<>(n);
-        List<String> errors = new ArrayList<>(n);
-        boolean anyFailed = false;
-
-        for (int i = 0; i < n; i++) {
-            JsonNode item = task.getItems().get(i);
-            try {
-                JsonNode result = FunctionRegistry.call(task.getFunction(), item, MAPPER);
-                results.add(result);
-                errors.add(null);
-            } catch (Exception e) {
-                LOG.warn("item {} failed: {}", i, e.getMessage());
-                results.add(NullNode.getInstance());
-                errors.add(e.getMessage());
-                anyFailed = true;
-            }
-        }
+        ResultPayload resultPayload = runItems(task);
+        boolean anyFailed = resultPayload.getErrors().stream().anyMatch(Objects::nonNull);
 
         // Upload result
-        ResultPayload resultPayload = new ResultPayload(results, errors);
         byte[] resultBytes;
         try {
             resultBytes = MAPPER.writeValueAsBytes(resultPayload);
