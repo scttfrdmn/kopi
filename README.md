@@ -11,17 +11,37 @@ Cloud bursting for Java and Scala — distributed parallel map via AWS ECS/Farga
 
 ## Install
 
+kopi is not on Maven Central yet. Build it from source (JDK 17 or later) and
+publish both artifacts to your local Maven repository, `~/.m2/repository`:
+
+```bash
+git clone https://github.com/scttfrdmn/kopi.git
+cd kopi
+./gradlew publishToMavenLocal
+```
+
+This installs `dev.burstcore:kopi:0.2.0` (Java) and
+`dev.burstcore:kopi-scala:0.2.0` (Scala 3, depends on `kopi`), each with a POM,
+so the AWS SDK, Jackson and SLF4J dependencies resolve transitively.
+
 ### Gradle (Kotlin DSL)
 
 ```kotlin
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
+
 dependencies {
     implementation("dev.burstcore:kopi:0.2.0")
-    // For Scala projects:
-    implementation("dev.burstcore:kopi-scala:0.2.0")
+    // Scala projects use kopi-scala instead; it brings in kopi:
+    // implementation("dev.burstcore:kopi-scala:0.2.0")
 }
 ```
 
 ### Maven
+
+Maven reads `~/.m2/repository` by default, so no repository entry is needed:
 
 ```xml
 <dependency>
@@ -30,6 +50,8 @@ dependencies {
     <version>0.2.0</version>
 </dependency>
 ```
+
+For Scala, use `<artifactId>kopi-scala</artifactId>`.
 
 ## Quick Start — Java
 
