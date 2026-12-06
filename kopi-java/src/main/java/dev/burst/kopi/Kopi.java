@@ -98,6 +98,9 @@ public final class Kopi {
             List<T> items,
             Class<U> resultType,
             MapOptions opts) throws KopiException {
+        if (items.isEmpty()) {
+            return new java.util.ArrayList<>(); // nothing to run: no config, no AWS calls
+        }
         Config cfg;
         try {
             cfg = Config.load();
@@ -145,6 +148,9 @@ public final class Kopi {
             List<T> items,
             Class<U> resultType,
             MapOptions opts) throws KopiException {
+        if (items.isEmpty()) {
+            return new java.util.ArrayList<>(); // nothing to run: no config, no AWS calls
+        }
         Config cfg;
         try {
             cfg = Config.load();

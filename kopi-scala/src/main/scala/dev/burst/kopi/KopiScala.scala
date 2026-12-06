@@ -87,6 +87,8 @@ object Kopi:
     items: Seq[T],
     opts: MapOptions = MapOptions.defaults()
   )(using ec: ExecutionContext): Future[Seq[U]] =
+    // Nothing to run: no config, no AWS calls.
+    if items.isEmpty then return Future.successful(Seq.empty)
     val resultClass = implicitly[ClassTag[U]].runtimeClass.asInstanceOf[Class[U]]
     val itemList    = items.toList.asJava
     Future {
