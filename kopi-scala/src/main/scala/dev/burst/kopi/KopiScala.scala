@@ -13,7 +13,14 @@ import scala.util.{Failure, Success}
  * The same JAR IS the worker. Register functions before the worker check,
  * then call [[map]] to distribute work across AWS Fargate.
  *
+ * The object is named `KopiScala`, not `Kopi`: a Scala object named `Kopi`
+ * compiles to `dev/burst/kopi/Kopi.class`, the same file as the Java `Kopi`
+ * class, and whichever jar came first on the classpath hid the other. Import
+ * it as `Kopi` to keep short call sites:
+ *
  * {{{
+ * import dev.burst.kopi.{KopiScala as Kopi, MapOptions}
+ *
  * @main def run(): Unit =
  *   Kopi.register[Int, Int]("double", x => Right(x * 2))
  *
@@ -27,7 +34,7 @@ import scala.util.{Failure, Success}
  *   )
  * }}}
  */
-object Kopi:
+object KopiScala:
 
   /**
    * Registers a function under `name` for worker dispatch.
@@ -50,8 +57,6 @@ object Kopi:
       fn(input) match
         case Right(result) => result
         case Left(err)     => throw new RuntimeException(err)
-    // Delegate to the Java FunctionRegistry directly to avoid name-shadowing
-    // (the Scala object Kopi and Java class Kopi share the same binary name)
     dev.burst.kopi.registry.FunctionRegistry.register(name, inputClass, outputClass, javaFn)
 
   /**
