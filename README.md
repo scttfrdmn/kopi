@@ -1,5 +1,7 @@
 # kopi
 
+[![Docs](https://img.shields.io/badge/docs-burst--core.dev-blue)](https://burst-core.dev/kopi/)
+
 Cloud bursting for Java and Scala — distributed parallel map via AWS ECS/Fargate.
 
 **kopi** is part of the [burst-core](https://github.com/scttfrdmn/burst-core) family of cloud bursting libraries. The same JAR you build IS the worker: register functions, add the worker check at the top of `main`, then call `map` to distribute work across AWS Fargate.

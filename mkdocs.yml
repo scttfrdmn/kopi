@@ -1,0 +1,38 @@
+site_name: kopi
+site_description: kopi distributes a parallel map for Java and Scala across ECS Fargate workers, on AWS via burst-core
+site_url: https://burst-core.dev/kopi/
+repo_url: https://github.com/scttfrdmn/kopi
+repo_name: scttfrdmn/kopi
+
+theme:
+  name: material
+  font:
+    text: Atkinson Hyperlegible
+    code: Atkinson Hyperlegible Mono
+  palette:
+    scheme: default
+    primary: indigo
+  features:
+    - content.code.copy
+    - navigation.sections
+
+nav:
+  - Home: index.md
+  - Installation: installation.md
+  - Quickstart: quickstart.md
+  - API reference:
+      - Java: api-java.md
+      - Scala: api-scala.md
+  - Architecture: architecture.md
+
+markdown_extensions:
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - admonition
+  - tables
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
