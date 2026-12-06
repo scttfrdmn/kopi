@@ -1,5 +1,6 @@
 package dev.burst.kopi.config;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -13,7 +14,10 @@ import java.nio.file.Paths;
  * specified by the {@code BURST_CONFIG_PATH} environment variable.
  *
  * <p>All fields match the shared burst family config schema (snake_case JSON).
+ * Keys kopi does not know are ignored: burst-core owns the file and can add
+ * keys, and other burst libraries read the same file.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class Config {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -78,7 +82,15 @@ public class Config {
             String home = System.getProperty("user.home");
             configPath = Paths.get(home, ".burst", "config.json");
         }
+        return load(configPath);
+    }
 
+    /**
+     * Loads the burst config from {@code configPath}.
+     *
+     * @throws IOException if the file cannot be read or parsed
+     */
+    public static Config load(Path configPath) throws IOException {
         if (!Files.exists(configPath)) {
             throw new IOException(
                     "burst config not found at " + configPath +
