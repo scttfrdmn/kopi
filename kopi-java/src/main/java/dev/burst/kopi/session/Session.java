@@ -698,7 +698,7 @@ public final class Session {
     // ---------- Result flattening ----------
 
     @SuppressWarnings("unchecked")
-    private static <U> List<U> flattenResults(
+    static <U> List<U> flattenResults(
             List<ResultPayload> payloads, Class<U> resultType) throws KopiException {
 
         List<Object> allResults = new ArrayList<>();
