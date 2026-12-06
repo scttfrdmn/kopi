@@ -711,8 +711,8 @@ public final class Session {
             List<String> errors = payload.getErrors();
             int n = results.size();
             for (int i = 0; i < n; i++) {
-                String err = (errors != null && i < errors.size()) ? errors.get(i) : null;
-                boolean hasErr = err != null && !err.isBlank();
+                String err = itemError(errors, i);
+                boolean hasErr = err != null;
                 if (hasErr) {
                     failed++;
                     allResults.add(null);
@@ -752,8 +752,8 @@ public final class Session {
             List<String> errors = payload.getErrors();
             int n = results.size();
             for (int i = 0; i < n; i++) {
-                String err = (errors != null && i < errors.size()) ? errors.get(i) : null;
-                boolean hasErr = err != null && !err.isBlank();
+                String err = itemError(errors, i);
+                boolean hasErr = err != null;
                 if (hasErr) {
                     out.add(PartialResult.failure(err));
                 } else {
@@ -769,6 +769,20 @@ public final class Session {
         }
 
         return out;
+    }
+
+    /**
+     * Returns item {@code i}'s error from a result payload's {@code errors},
+     * or {@code null} if the item succeeded.
+     *
+     * <p>Any non-null entry is a failure. Workers from kopi 0.2.0 and earlier
+     * wrote a blank entry for an exception with an empty message; it gets a
+     * placeholder message rather than counting as a success.
+     */
+    static String itemError(List<String> errors, int i) {
+        String err = (errors != null && i < errors.size()) ? errors.get(i) : null;
+        if (err == null) return null;
+        return err.isBlank() ? "item failed with an empty error message" : err;
     }
 
     // ---------- Cost estimation ----------
