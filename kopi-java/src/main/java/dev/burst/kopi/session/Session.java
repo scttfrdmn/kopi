@@ -34,6 +34,7 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -45,7 +46,8 @@ import java.util.stream.Collectors;
  *   <li>Upload task files to S3 concurrently
  *   <li>Write manifest
  *   <li>Launch ECS Fargate tasks
- *   <li>Poll S3 status files every 2 s
+ *   <li>Poll S3 status files every 2 s, and ECS task state every 15 s
+ *       ({@link TaskWatcher})
  *   <li>Download results
  *   <li>Fire-and-forget cleanup
  *   <li>Return ordered results or throw {@link PartialException}
@@ -59,6 +61,15 @@ public final class Session {
 
     // Concurrency limit for S3 uploads/downloads
     private static final int S3_CONCURRENCY = 20;
+
+    /** Creates a session's AWS clients for a region. Tests substitute fakes. */
+    static volatile Function<String, AwsClients> clientFactory = AwsClients::forRegion;
+
+    /** How often the client reads the task status files. */
+    static volatile long pollIntervalMs = 2_000;
+
+    /** How often the client asks ECS whether unfinished tasks' workers are alive. */
+    static volatile long livenessIntervalMs = 15_000;
 
     private Session() {}
 
@@ -82,6 +93,21 @@ public final class Session {
             String fnName,
             Class<U> resultType,
             MapOptions opts) throws KopiException {
+        return runSession(cfg, items, fnName, resultType, opts, SessionLanguage.JAVA);
+    }
+
+    /**
+     * Runs a complete burst session end-to-end for a caller in {@code lang}.
+     *
+     * @see #runSession(Config, List, String, Class, MapOptions)
+     */
+    public static <U> List<U> runSession(
+            Config cfg,
+            List<JsonNode> items,
+            String fnName,
+            Class<U> resultType,
+            MapOptions opts,
+            SessionLanguage lang) throws KopiException {
 
         // Resolve options from config defaults
         int workers = opts.getWorkers() > 0 ? opts.getWorkers() : cfg.getDefaultWorkers();
@@ -105,13 +131,14 @@ public final class Session {
                     costPerHour, maxCost));
         }
 
-        String sessionId = SessionId.generateJava();
+        String sessionId = lang.newSessionId();
         LOG.info("kopi session starting: session={} fn={} items={}", sessionId, fnName, items.size());
 
         // Build AWS clients
-        S3AsyncClient s3 = buildS3Client(region);
-        EcsClient ecs = buildEcsClient(region);
-        Ec2Client ec2 = buildEc2Client(region);
+        AwsClients aws = clientFactory.apply(region);
+        S3AsyncClient s3 = aws.s3();
+        EcsClient ecs = aws.ecs();
+        Ec2Client ec2 = aws.ec2();
 
         List<List<JsonNode>> chunks = chunkItems(items, workers);
         int nChunks = chunks.size();
@@ -123,24 +150,26 @@ public final class Session {
             LOG.info("kopi task files uploaded");
 
             // Write manifest
-            Manifest manifest = buildManifest(sessionId, nChunks, workers, cpu, memoryGb,
+            Manifest manifest = buildManifest(sessionId, lang, nChunks, workers, cpu, memoryGb,
                     backend, spot, region, costPerHour);
             writeManifest(s3, cfg.getS3Bucket(), manifest);
 
             // Launch ECS workers
-            launchWorkers(ecs, ec2, cfg, sessionId, fnName, nChunks,
+            launchWorkers(ecs, ec2, cfg, sessionId, lang, fnName, nChunks,
                     workers, cpu, memoryGb, spot, region, arch);
             LOG.info("kopi workers launched");
 
-            // Poll until done
+            // Poll until done; workers whose ECS task stopped are marked failed
             long deadlineMs = timeoutSeconds > 0
                     ? System.currentTimeMillis() + (long) timeoutSeconds * 1000L
                     : Long.MAX_VALUE;
-            pollUntilDone(s3, cfg.getS3Bucket(), sessionId, nChunks, deadlineMs);
+            new TaskWatcher(s3, ecs, cfg.getEcsCluster(), cfg.getS3Bucket(), sessionId, nChunks)
+                    .waitAll(deadlineMs);
             LOG.info("kopi all tasks terminal");
 
             // Download results
-            List<ResultPayload> payloads = downloadResults(s3, cfg.getS3Bucket(), sessionId, nChunks);
+            List<ResultPayload> payloads = downloadResults(
+                    s3, cfg.getS3Bucket(), sessionId, chunkSizes(chunks));
 
             // Fire-and-forget cleanup
             final S3AsyncClient s3Cleanup = s3;
@@ -177,6 +206,21 @@ public final class Session {
             String fnName,
             Class<U> resultType,
             MapOptions opts) throws KopiException {
+        return runSessionTolerant(cfg, items, fnName, resultType, opts, SessionLanguage.JAVA);
+    }
+
+    /**
+     * Tolerant session for a caller in {@code lang}.
+     *
+     * @see #runSessionTolerant(Config, List, String, Class, MapOptions)
+     */
+    public static <U> List<PartialResult<U>> runSessionTolerant(
+            Config cfg,
+            List<JsonNode> items,
+            String fnName,
+            Class<U> resultType,
+            MapOptions opts,
+            SessionLanguage lang) throws KopiException {
 
         // Resolve options from config defaults
         int workers = opts.getWorkers() > 0 ? opts.getWorkers() : cfg.getDefaultWorkers();
@@ -200,30 +244,33 @@ public final class Session {
                     costPerHour, maxCost));
         }
 
-        String sessionId = SessionId.generateJava();
+        String sessionId = lang.newSessionId();
         LOG.info("kopi tolerant session starting: session={} fn={} items={}", sessionId, fnName, items.size());
 
-        S3AsyncClient s3 = buildS3Client(region);
-        EcsClient ecs = buildEcsClient(region);
-        Ec2Client ec2 = buildEc2Client(region);
+        AwsClients aws = clientFactory.apply(region);
+        S3AsyncClient s3 = aws.s3();
+        EcsClient ecs = aws.ecs();
+        Ec2Client ec2 = aws.ec2();
 
         List<List<JsonNode>> chunks = chunkItems(items, workers);
         int nChunks = chunks.size();
 
         try {
             uploadTasks(s3, cfg.getS3Bucket(), sessionId, fnName, chunks);
-            Manifest manifest = buildManifest(sessionId, nChunks, workers, cpu, memoryGb,
+            Manifest manifest = buildManifest(sessionId, lang, nChunks, workers, cpu, memoryGb,
                     backend, spot, region, costPerHour);
             writeManifest(s3, cfg.getS3Bucket(), manifest);
-            launchWorkers(ecs, ec2, cfg, sessionId, fnName, nChunks,
+            launchWorkers(ecs, ec2, cfg, sessionId, lang, fnName, nChunks,
                     workers, cpu, memoryGb, spot, region, arch);
 
             long deadlineMs = timeoutSeconds > 0
                     ? System.currentTimeMillis() + (long) timeoutSeconds * 1000L
                     : Long.MAX_VALUE;
-            pollUntilDone(s3, cfg.getS3Bucket(), sessionId, nChunks, deadlineMs);
+            new TaskWatcher(s3, ecs, cfg.getEcsCluster(), cfg.getS3Bucket(), sessionId, nChunks)
+                    .waitAll(deadlineMs);
 
-            List<ResultPayload> payloads = downloadResults(s3, cfg.getS3Bucket(), sessionId, nChunks);
+            List<ResultPayload> payloads = downloadResults(
+                    s3, cfg.getS3Bucket(), sessionId, chunkSizes(chunks));
 
             final S3AsyncClient s3Cleanup = s3;
             CompletableFuture.runAsync(() ->
@@ -254,6 +301,13 @@ public final class Session {
         return chunks;
     }
 
+    /** The item count of each chunk. */
+    static int[] chunkSizes(List<List<JsonNode>> chunks) {
+        int[] sizes = new int[chunks.size()];
+        for (int i = 0; i < sizes.length; i++) sizes[i] = chunks.get(i).size();
+        return sizes;
+    }
+
     // ---------- S3 key helpers ----------
 
     public static String taskKey(String sessionId, String taskId) {
@@ -266,6 +320,11 @@ public final class Session {
 
     public static String statusKey(String sessionId, String taskId) {
         return "sessions/" + sessionId + "/tasks/" + taskId + ".status";
+    }
+
+    /** Error text of a task that failed as a whole (written only with status {@code failed}). */
+    public static String errorKey(String sessionId, String taskId) {
+        return "sessions/" + sessionId + "/tasks/" + taskId + ".error";
     }
 
     public static String manifestKey(String sessionId) {
@@ -327,12 +386,12 @@ public final class Session {
     // ---------- Manifest ----------
 
     private static Manifest buildManifest(
-            String sessionId, int nChunks, int workersRequested,
+            String sessionId, SessionLanguage lang, int nChunks, int workersRequested,
             int cpu, int memoryGb, String backend, boolean spot,
             String region, double costPerHour) {
         Manifest m = new Manifest();
         m.sessionId = sessionId;
-        m.language = "java";
+        m.language = lang.id();
         m.status = "running";
         m.tasksTotal = nChunks;
         m.tasksComplete = 0;
@@ -376,6 +435,7 @@ public final class Session {
             Ec2Client ec2,
             Config cfg,
             String sessionId,
+            SessionLanguage lang,
             String fnName,
             int taskCount,
             int workersRequested,
@@ -394,6 +454,7 @@ public final class Session {
                 kv("BURST_SESSION_ID", sessionId),
                 kv("BURST_S3_BUCKET", cfg.getS3Bucket()),
                 kv("BURST_REGION", region),
+                kv("BURST_LANG", lang.id()),
                 kv("BURST_WORKER", "1")
         );
 
@@ -577,64 +638,23 @@ public final class Session {
 
     // ---------- Polling ----------
 
-    private static void pollUntilDone(
-            S3AsyncClient s3,
-            String bucket,
-            String sessionId,
-            int taskCount,
-            long deadlineMs) throws KopiException {
-
-        while (true) {
-            if (System.currentTimeMillis() >= deadlineMs) {
-                throw new KopiException("timeout waiting for session " + sessionId);
-            }
-
-            int done = countTerminalTasks(s3, bucket, sessionId, taskCount);
-            LOG.debug("kopi polling: {}/{} tasks done", done, taskCount);
-
-            if (done >= taskCount) return;
-
-            try {
-                Thread.sleep(2_000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new KopiException("interrupted while polling results", e);
-            }
-        }
-    }
-
-    private static int countTerminalTasks(
-            S3AsyncClient s3, String bucket, String sessionId, int taskCount) {
-
-        int done = 0;
-        List<CompletableFuture<String>> futures = new ArrayList<>(taskCount);
-
-        for (int i = 0; i < taskCount; i++) {
-            String key = statusKey(sessionId, taskId(i));
-            futures.add(s3.getObject(
-                    GetObjectRequest.builder().bucket(bucket).key(key).build(),
-                    AsyncResponseTransformer.toBytes()
-            ).handle((resp, ex) -> {
-                if (ex != null) return "";
-                return resp.asUtf8String().trim();
-            }));
-        }
-
-        for (CompletableFuture<String> f : futures) {
-            String status = f.join();
-            if ("done".equals(status) || "partial".equals(status) || "failed".equals(status)) {
-                done++;
-            }
-        }
-        return done;
-    }
+    // Polling lives in TaskWatcher (S3 status files plus ECS liveness checks).
 
     // ---------- Result download ----------
 
-    private static List<ResultPayload> downloadResults(
-            S3AsyncClient s3, String bucket, String sessionId, int taskCount)
+    /**
+     * Downloads every task's result, in task order.
+     *
+     * <p>A task with status {@code failed} and no {@code .result} (its worker
+     * failed as a whole, or its ECS task stopped) gets one error per item of
+     * its chunk, carrying the task's {@code .error} text, or
+     * {@code task failed} if there is none. This matches aji.
+     */
+    static List<ResultPayload> downloadResults(
+            S3AsyncClient s3, String bucket, String sessionId, int[] chunkSizes)
             throws KopiException {
 
+        int taskCount = chunkSizes.length;
         Semaphore sem = new Semaphore(S3_CONCURRENCY);
         List<CompletableFuture<ResultPayload>> futures = new ArrayList<>(taskCount);
 
@@ -663,14 +683,54 @@ public final class Session {
         }
 
         List<ResultPayload> payloads = new ArrayList<>(taskCount);
-        try {
-            for (CompletableFuture<ResultPayload> f : futures) {
-                payloads.add(f.join());
+        for (int i = 0; i < taskCount; i++) {
+            try {
+                payloads.add(futures.get(i).join());
+            } catch (CompletionException e) {
+                if (!S3Io.isNoSuchKey(e)) {
+                    Throwable cause = e.getCause() != null ? e.getCause() : e;
+                    throw new KopiException("result download failed: " + cause.getMessage(), cause);
+                }
+                payloads.add(failedTaskPayload(s3, bucket, sessionId, i, chunkSizes[i], e));
             }
-        } catch (CompletionException e) {
-            throw new KopiException("result download failed: " + e.getCause().getMessage(), e.getCause());
         }
         return payloads;
+    }
+
+    /** The payload of task {@code idx}, which has no result file; see {@link #downloadResults}. */
+    private static ResultPayload failedTaskPayload(
+            S3AsyncClient s3, String bucket, String sessionId, int idx, int items,
+            CompletionException missing) throws KopiException {
+        String tid = taskId(idx);
+        String status;
+        try {
+            status = S3Io.getText(s3, bucket, statusKey(sessionId, tid));
+        } catch (Exception e) {
+            status = "";
+        }
+        if (!"failed".equals(status)) {
+            Throwable cause = missing.getCause() != null ? missing.getCause() : missing;
+            throw new KopiException("result download failed: " + tid + " has status \""
+                    + status + "\" and no result: " + cause.getMessage(), cause);
+        }
+
+        String msg = "task failed";
+        try {
+            String text = S3Io.getText(s3, bucket, errorKey(sessionId, tid));
+            if (!text.isBlank()) msg = text;
+        } catch (Exception e) {
+            if (!S3Io.isNoSuchKey(e)) {
+                throw new KopiException("reading " + errorKey(sessionId, tid) + ": " + e.getMessage(), e);
+            }
+        }
+
+        List<JsonNode> results = new ArrayList<>(items);
+        List<String> errors = new ArrayList<>(items);
+        for (int j = 0; j < items; j++) {
+            results.add(com.fasterxml.jackson.databind.node.NullNode.getInstance());
+            errors.add(msg);
+        }
+        return new ResultPayload(results, errors);
     }
 
     // ---------- Cleanup ----------
@@ -682,7 +742,8 @@ public final class Session {
             for (String key : new String[]{
                     taskKey(sessionId, tid),
                     resultKey(sessionId, tid),
-                    statusKey(sessionId, tid)}) {
+                    statusKey(sessionId, tid),
+                    errorKey(sessionId, tid)}) {
                 try {
                     s3.deleteObject(
                             DeleteObjectRequest.builder().bucket(bucket).key(key).build()
@@ -698,7 +759,7 @@ public final class Session {
     // ---------- Result flattening ----------
 
     @SuppressWarnings("unchecked")
-    private static <U> List<U> flattenResults(
+    static <U> List<U> flattenResults(
             List<ResultPayload> payloads, Class<U> resultType) throws KopiException {
 
         List<Object> allResults = new ArrayList<>();
@@ -782,7 +843,7 @@ public final class Session {
 
     // ---------- AWS client builders ----------
 
-    private static S3AsyncClient buildS3Client(String region) {
+    static S3AsyncClient buildS3Client(String region) {
         String endpointUrl = System.getenv("AWS_ENDPOINT_URL");
         var builder = S3AsyncClient.builder()
                 .region(Region.of(region))
@@ -793,7 +854,7 @@ public final class Session {
         return builder.build();
     }
 
-    private static EcsClient buildEcsClient(String region) {
+    static EcsClient buildEcsClient(String region) {
         String endpointUrl = System.getenv("AWS_ENDPOINT_URL");
         var builder = EcsClient.builder()
                 .region(Region.of(region));
@@ -803,7 +864,7 @@ public final class Session {
         return builder.build();
     }
 
-    private static Ec2Client buildEc2Client(String region) {
+    static Ec2Client buildEc2Client(String region) {
         String endpointUrl = System.getenv("AWS_ENDPOINT_URL");
         var builder = Ec2Client.builder()
                 .region(Region.of(region));

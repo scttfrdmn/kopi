@@ -53,7 +53,7 @@ public final class Worker {
         try {
             workerMain();
             return 0;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             LOG.error("kopi worker error: {}", e.getMessage(), e);
             System.err.println("kopi worker error: " + e.getMessage());
             return 1;
@@ -70,7 +70,32 @@ public final class Worker {
         LOG.info("kopi worker starting: session={} task={} fn={}", sessionId, taskId, fnName);
 
         S3AsyncClient s3 = buildS3Client(region);
+        runTask(s3, bucket, sessionId, taskId);
+    }
 
+    /**
+     * Runs one task against {@code s3}: marks it running, calls the function on
+     * each item, uploads the result and the final status ({@code done} or
+     * {@code partial}).
+     *
+     * <p>Any failure after that, including an {@link Error} thrown by the
+     * function, writes the task's {@code .error} (the failure's message) and
+     * status {@code failed}, best effort, before it is rethrown. The client
+     * then reports the error for each item of the task, and the status never
+     * stays {@code running} after the worker exits.
+     */
+    static void runTask(S3AsyncClient s3, String bucket, String sessionId, String taskId)
+            throws Exception {
+        try {
+            executeTask(s3, bucket, sessionId, taskId);
+        } catch (Throwable t) {
+            markFailed(s3, bucket, sessionId, taskId, describe(t));
+            throw t;
+        }
+    }
+
+    private static void executeTask(S3AsyncClient s3, String bucket, String sessionId, String taskId)
+            throws Exception {
         String statusKey = "sessions/" + sessionId + "/tasks/" + taskId + ".status";
         String taskKey = "sessions/" + sessionId + "/tasks/" + taskId + ".task";
         String resultKey = "sessions/" + sessionId + "/tasks/" + taskId + ".result";
@@ -87,7 +112,6 @@ public final class Worker {
             ).join().asByteArray();
         } catch (Exception e) {
             LOG.error("failed to download task {}: {}", taskKey, e.getMessage());
-            putText(s3, bucket, statusKey, "failed");
             throw new Exception("downloading task " + taskKey + ": " + e.getMessage(), e);
         }
 
@@ -96,7 +120,6 @@ public final class Worker {
             task = MAPPER.readValue(taskBytes, TaskPayload.class);
         } catch (Exception e) {
             LOG.error("failed to deserialize task: {}", e.getMessage());
-            putText(s3, bucket, statusKey, "failed");
             throw new Exception("deserializing task: " + e.getMessage(), e);
         }
 
@@ -125,7 +148,6 @@ public final class Worker {
         try {
             resultBytes = MAPPER.writeValueAsBytes(resultPayload);
         } catch (Exception e) {
-            putText(s3, bucket, statusKey, "failed");
             throw new Exception("serializing result: " + e.getMessage(), e);
         }
 
@@ -135,7 +157,6 @@ public final class Worker {
                     AsyncRequestBody.fromBytes(resultBytes)
             ).join();
         } catch (Exception e) {
-            putText(s3, bucket, statusKey, "failed");
             throw new Exception("uploading result: " + e.getMessage(), e);
         }
 
@@ -145,6 +166,23 @@ public final class Worker {
     }
 
     // ---------- Helpers ----------
+
+    /**
+     * Writes {@code msg} as the task's {@code .error}, then status
+     * {@code failed}. Best effort: write failures are only logged.
+     */
+    private static void markFailed(
+            S3AsyncClient s3, String bucket, String sessionId, String taskId, String msg) {
+        LOG.error("kopi worker: task {} failed: {}", taskId, msg);
+        putText(s3, bucket, "sessions/" + sessionId + "/tasks/" + taskId + ".error", msg);
+        putText(s3, bucket, "sessions/" + sessionId + "/tasks/" + taskId + ".status", "failed");
+    }
+
+    /** A failure's message, or its {@code toString()} when the message is null or blank. */
+    private static String describe(Throwable t) {
+        String msg = t.getMessage();
+        return (msg == null || msg.isBlank()) ? t.toString() : msg;
+    }
 
     private static void putText(S3AsyncClient s3, String bucket, String key, String text) {
         try {

@@ -119,6 +119,19 @@ try {
 }
 ```
 
+An exception thrown by your function fails only that item. If a worker fails
+as a whole (it cannot read its task, or its ECS task stops without reporting,
+for example after an out-of-memory kill or an image pull failure), each item of
+its chunk fails with the reason, such as
+`ECS task stopped: OutOfMemoryError: Container killed due to memory usage (exit 137)`.
+The other chunks' results are still returned. `mapTolerant` reports the same
+errors per item instead of throwing.
+
+To notice workers whose ECS task stopped, kopi checks ECS every 15 seconds
+while it waits, which needs `ecs:ListTasks` and `ecs:DescribeTasks` in
+addition to the S3 and `ecs:RunTask` permissions. Without them it logs a
+warning once and waits on the S3 status files, so set `timeout(secs)`.
+
 ## Configuration
 
 Place `~/.burst/config.json`:
