@@ -1,5 +1,37 @@
 plugins {
     id 'scala'
+    id 'java-library'
+    id 'maven-publish'
+}
+
+java {
+    withSourcesJar()
+}
+
+// ./gradlew publishToMavenLocal installs dev.burstcore:kopi-scala; its POM
+// depends on dev.burstcore:kopi. Not published to Maven Central yet.
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+            artifactId = 'kopi-scala'
+            pom {
+                name = 'kopi-scala'
+                description = 'Scala 3 API for kopi, cloud bursting on AWS ECS Fargate (burst-core family).'
+                url = 'https://github.com/scttfrdmn/kopi'
+                licenses {
+                    license {
+                        name = 'Apache License, Version 2.0'
+                        url = 'https://www.apache.org/licenses/LICENSE-2.0'
+                    }
+                }
+                scm {
+                    url = 'https://github.com/scttfrdmn/kopi'
+                    connection = 'scm:git:https://github.com/scttfrdmn/kopi.git'
+                }
+            }
+        }
+    }
 }
 
 repositories {
@@ -7,8 +39,10 @@ repositories {
 }
 
 dependencies {
-    implementation project(':kopi-java')
-    implementation 'org.scala-lang:scala3-library_3:3.4.2'
+    // api: the Scala API takes kopi's MapOptions and returns Scala types, so
+    // consumers compile against both (compile scope in the POM).
+    api project(':kopi-java')
+    api 'org.scala-lang:scala3-library_3:3.4.2'
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.2'
     implementation 'io.circe:circe-core_3:0.14.9'
     implementation 'io.circe:circe-generic_3:0.14.9'

@@ -1,6 +1,7 @@
 plugins {
     id 'java-library'
     id 'jacoco'
+    id 'maven-publish'
 }
 
 // Published artifact name: dev.burstcore:kopi (not kopi-java)
@@ -9,6 +10,33 @@ base.archivesName = 'kopi'
 java {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
+    withSourcesJar()
+}
+
+// ./gradlew publishToMavenLocal installs dev.burstcore:kopi with a POM that
+// lists its dependencies. Not published to Maven Central yet.
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+            artifactId = 'kopi'
+            pom {
+                name = 'kopi'
+                description = 'Cloud bursting for Java: a parallel map that runs on AWS ECS Fargate (burst-core family).'
+                url = 'https://github.com/scttfrdmn/kopi'
+                licenses {
+                    license {
+                        name = 'Apache License, Version 2.0'
+                        url = 'https://www.apache.org/licenses/LICENSE-2.0'
+                    }
+                }
+                scm {
+                    url = 'https://github.com/scttfrdmn/kopi'
+                    connection = 'scm:git:https://github.com/scttfrdmn/kopi.git'
+                }
+            }
+        }
+    }
 }
 
 repositories {
