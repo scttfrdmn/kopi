@@ -39,3 +39,6 @@ Thumbs.db
 # Test output
 hs_err_pid*
 replay_pid*
+
+# MkDocs build output
+site/
