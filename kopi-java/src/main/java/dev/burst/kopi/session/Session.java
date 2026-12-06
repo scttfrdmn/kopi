@@ -28,6 +28,8 @@ import software.amazon.awssdk.services.ec2.model.Filter;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.model.*;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -55,7 +57,7 @@ public final class Session {
 
     private static final Logger LOG = LoggerFactory.getLogger(Session.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final String LIBRARY_VERSION = "0.1.0";
+    private static final String LIBRARY_VERSION = loadLibraryVersion();
 
     // Concurrency limit for S3 uploads/downloads
     private static final int S3_CONCURRENCY = 20;
@@ -886,5 +888,22 @@ public final class Session {
 
     private static KeyValuePair kv(String name, String value) {
         return KeyValuePair.builder().name(name).value(value).build();
+    }
+
+    /** The kopi version written to session manifests as {@code library_version}. */
+    static String libraryVersion() {
+        return LIBRARY_VERSION;
+    }
+
+    /** Reads the build version from {@code dev/burst/kopi/kopi.properties} in the kopi jar. */
+    private static String loadLibraryVersion() {
+        try (InputStream in = Session.class.getResourceAsStream("/dev/burst/kopi/kopi.properties")) {
+            if (in == null) return "unknown";
+            Properties props = new Properties();
+            props.load(in);
+            return props.getProperty("version", "unknown");
+        } catch (IOException e) {
+            return "unknown";
+        }
     }
 }

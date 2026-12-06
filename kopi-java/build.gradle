@@ -27,10 +27,21 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// Session reads library_version from this resource, so it always matches the build.
+processResources {
+    def kopiVersion = project.version.toString()
+    inputs.property 'version', kopiVersion
+    filesMatching('dev/burst/kopi/kopi.properties') {
+        expand(version: kopiVersion)
+    }
+}
+
 test {
     useJUnitPlatform()
     // Forward BURST_INTEGRATION_TEST system property to test JVM
     systemProperty 'BURST_INTEGRATION_TEST', System.getProperty('BURST_INTEGRATION_TEST', '')
+    // LibraryVersionTest checks the manifest's library_version against this
+    systemProperty 'kopi.expectedVersion', project.version.toString()
     // Forward AWS env vars for integration tests
     environment 'AWS_ENDPOINT_URL', System.getenv('AWS_ENDPOINT_URL') ?: ''
     environment 'AWS_ACCESS_KEY_ID', System.getenv('AWS_ACCESS_KEY_ID') ?: ''
