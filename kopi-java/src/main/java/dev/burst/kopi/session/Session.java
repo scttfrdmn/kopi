@@ -89,7 +89,7 @@ public final class Session {
         int memoryGb = opts.getMemoryGb() > 0 ? opts.getMemoryGb() : cfg.getDefaultMemoryGb();
         String backend = (opts.getBackend() != null && !opts.getBackend().isBlank())
                 ? opts.getBackend() : cfg.getBackend();
-        boolean spot = opts.isSpot() || cfg.isSpot();
+        boolean spot = resolveSpot(opts, cfg);
         double maxCost = opts.getMaxCost() > 0.0 ? opts.getMaxCost() : cfg.getMaxCostPerJob();
         int timeoutSeconds = opts.getTimeoutSeconds();
         String region = (opts.getRegion() != null && !opts.getRegion().isBlank())
@@ -184,7 +184,7 @@ public final class Session {
         int memoryGb = opts.getMemoryGb() > 0 ? opts.getMemoryGb() : cfg.getDefaultMemoryGb();
         String backend = (opts.getBackend() != null && !opts.getBackend().isBlank())
                 ? opts.getBackend() : cfg.getBackend();
-        boolean spot = opts.isSpot() || cfg.isSpot();
+        boolean spot = resolveSpot(opts, cfg);
         double maxCost = opts.getMaxCost() > 0.0 ? opts.getMaxCost() : cfg.getMaxCostPerJob();
         int timeoutSeconds = opts.getTimeoutSeconds();
         String region = (opts.getRegion() != null && !opts.getRegion().isBlank())
@@ -236,6 +236,13 @@ public final class Session {
         } catch (Exception e) {
             throw new KopiException("tolerant session failed: " + e.getMessage(), e);
         }
+    }
+
+    // ---------- Option resolution ----------
+
+    /** Spot as set on {@code opts}, or the config's {@code spot} when unset. */
+    static boolean resolveSpot(MapOptions opts, Config cfg) {
+        return opts.getSpot() != null ? opts.getSpot() : cfg.isSpot();
     }
 
     // ---------- Chunking ----------
