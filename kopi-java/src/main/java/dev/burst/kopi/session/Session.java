@@ -539,19 +539,14 @@ public final class Session {
 
     // ---------- VPC helpers ----------
 
-    private static List<String> getDefaultVpcSubnets(Ec2Client ec2) throws KopiException {
-        var vpcsResp = ec2.describeVpcs(DescribeVpcsRequest.builder()
-                .filters(Filter.builder().name("isDefault").values("true").build())
-                .build());
-
-        if (vpcsResp.vpcs().isEmpty()) {
-            throw new KopiException(
-                    "no default VPC found in region — run `aws ec2 create-default-vpc`");
-        }
-        String vpcId = vpcsResp.vpcs().get(0).vpcId();
+    /** The default subnets (one per AZ, with a route to the internet gateway) of the default VPC. */
+    static List<String> getDefaultVpcSubnets(Ec2Client ec2) throws KopiException {
+        String vpcId = getDefaultVpcId(ec2);
 
         var subnetsResp = ec2.describeSubnets(DescribeSubnetsRequest.builder()
-                .filters(Filter.builder().name("vpc-id").values(vpcId).build())
+                .filters(
+                        Filter.builder().name("vpc-id").values(vpcId).build(),
+                        Filter.builder().name("default-for-az").values("true").build())
                 .build());
 
         List<String> ids = subnetsResp.subnets().stream()
@@ -559,20 +554,40 @@ public final class Session {
                 .collect(Collectors.toList());
 
         if (ids.isEmpty()) {
-            throw new KopiException("no subnets found in default VPC");
+            throw new KopiException("no default subnets found in default VPC " + vpcId);
         }
         return ids;
     }
 
-    private static String getDefaultSecurityGroup(Ec2Client ec2) throws KopiException {
+    /**
+     * The security group named {@code default} in the default VPC. Every VPC
+     * has one, so the lookup must be limited to the VPC the subnets are in.
+     */
+    static String getDefaultSecurityGroup(Ec2Client ec2) throws KopiException {
+        String vpcId = getDefaultVpcId(ec2);
+
         var resp = ec2.describeSecurityGroups(DescribeSecurityGroupsRequest.builder()
-                .filters(Filter.builder().name("group-name").values("default").build())
+                .filters(
+                        Filter.builder().name("vpc-id").values(vpcId).build(),
+                        Filter.builder().name("group-name").values("default").build())
                 .build());
 
         if (resp.securityGroups().isEmpty()) {
-            throw new KopiException("no default security group found");
+            throw new KopiException("no default security group found in default VPC " + vpcId);
         }
         return resp.securityGroups().get(0).groupId();
+    }
+
+    private static String getDefaultVpcId(Ec2Client ec2) throws KopiException {
+        var vpcsResp = ec2.describeVpcs(DescribeVpcsRequest.builder()
+                .filters(Filter.builder().name("is-default").values("true").build())
+                .build());
+
+        if (vpcsResp.vpcs().isEmpty()) {
+            throw new KopiException(
+                    "no default VPC found in region — run `aws ec2 create-default-vpc`");
+        }
+        return vpcsResp.vpcs().get(0).vpcId();
     }
 
     // ---------- Polling ----------
