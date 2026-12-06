@@ -99,7 +99,7 @@ given ExecutionContext = ExecutionContext.global
 | `workers(n)` | 10 | Number of Fargate tasks to launch |
 | `cpu(n)` | 2 | vCPUs per worker |
 | `memoryGb(n)` | 4 | Memory in GB per worker |
-| `spot(true)` | false | Use Fargate Spot (lower cost, may be interrupted) |
+| `spot(b)` | config `spot` | `true`: Fargate Spot (lower cost, may be interrupted); `false`: on-demand, even if the config says `"spot": true` |
 | `maxCost(usd)` | 0.0 | Cost ceiling in USD/hr (0 = unlimited) |
 | `timeout(secs)` | 0 | Timeout in seconds (0 = unlimited) |
 | `region(r)` | config | Override AWS region |
